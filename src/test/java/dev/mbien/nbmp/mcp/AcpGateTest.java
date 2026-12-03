@@ -215,6 +215,7 @@ class AcpGateTest {
         assertTrue(command.contains("--read-only"),
                 "the rootfs must be read-only; persistence lives on the bind mounts");
         assertTrue(command.contains("-i"), "stdin stays piped through");
+        assertTrue(command.contains("--tz=local"), "the container keeps the host's timezone");
     }
 
     /// The goose harness assembles through the same command: the binary

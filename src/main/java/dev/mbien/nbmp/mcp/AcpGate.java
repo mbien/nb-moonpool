@@ -398,6 +398,7 @@ public class AcpGate {
         command.add(containerName(workspace, interactive ? "nbmp-tui" : "nbmp"));
         command.add("--init");
         command.add("--read-only");
+        command.add("--tz=local"); // use host's timezone
         // -i: keep the container's stdin open and piped through. Without it
         // the in-container agent sees EOF on stdin at start and a stdio
         // agent (opencode acp) exits silently before answering initialize.
