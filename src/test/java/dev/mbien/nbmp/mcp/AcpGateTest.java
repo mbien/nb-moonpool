@@ -206,6 +206,7 @@ class AcpGateTest {
         int sep = command.lastIndexOf("--");
         assertEquals("opencode", command.get(sep + 1), "the harness argv carries the bare name");
         assertEquals("acp", command.get(sep + 2));
+        assertFalse(command.contains("--standalone"), "the ACP form never gets --standalone (the harness rejects it)");
         int name = command.indexOf("--name");
         assertTrue(name > 0, "the container must carry a deterministic name");
         assertEquals("nbmp-ws", command.get(name + 1),
@@ -239,12 +240,21 @@ class AcpGateTest {
                 "the name derives from the workspace path");
     }
 
-    /// The TUI form of the command: the same assembly as the ACP form,
-    /// with the three interactive deltas — {@code -it} instead of
-    /// {@code -i} (the wrapper execs podman on the host terminal), the
-    /// {@code nbmp-tui-} name prefix (a TUI runs next to a gate for
-    /// the same workspace), and the bare harness argv (the TUI, not an
-    /// ACP server, is the in-container process).
+    /// The TUI form of a harness without TUI flags (goose): the bare
+    /// agent argv, nothing after the name (no private-server flag, no
+    /// acp subcommand).
+    @Test
+    void containerCommandTuiFormWithoutTuiFlags() {
+        List<String> command = AcpGate.containerCommand(
+                "podman", "img", Path.of("/ws"), Path.of("/usr/local/bin/goose"),
+                List.of(), true);
+
+        int sep = command.lastIndexOf("--");
+        assertEquals("goose", command.get(sep + 1), "the harness argv carries the bare name");
+        assertEquals(sep + 2, command.size(), "no TUI flags: nothing after the bare name");
+    }
+
+    /// The TUI form of the command
     @Test
     void containerCommandInteractiveForm() {
         List<String> command = AcpGate.containerCommand(
@@ -260,7 +270,9 @@ class AcpGateTest {
         int sep = command.lastIndexOf("--");
         assertEquals("opencode", command.get(sep + 1),
                 "the harness argv carries the bare name");
-        assertEquals(sep + 2, command.size(),
+        assertEquals("--standalone", command.get(sep + 2),
+                "the TUI form runs a private server per container");
+        assertEquals(sep + 3, command.size(),
                 "the bare harness argv: no acp subcommand");
     }
 

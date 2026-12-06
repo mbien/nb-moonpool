@@ -38,20 +38,33 @@ import java.util.function.Function;
 /// @param projectConfig workspace file names pinned read-only in the container
 /// @param stateRootEnv the name of the environment variable used to detect
 ///     single-root state layouts and trigger a warning; {@code null} if none
+/// @param tuiFlags TUI-form-only agent flags, appended after the bare
+///     agent name (opencode: {@code --standalone}); empty otherwise
 public record HarnessProfile(
         String name,
         List<Path> stateSubpaths,
         String binaryEnv,
         List<String> projectConfig,
-        String stateRootEnv) {
+        String stateRootEnv,
+        List<String> tuiFlags) {
 
-    public static final HarnessProfile OPENCODE =
-            new HarnessProfile("opencode", List.of(Path.of("opencode"), Path.of("opentui")),
-                    "NBMP_CTR_OPENCODE", List.of("opencode.json", "opencode.jsonc"), null);
+    public static final HarnessProfile OPENCODE = new HarnessProfile(
+            "opencode",
+            List.of(Path.of("opencode"), Path.of("opentui")),
+            "NBMP_CTR_OPENCODE",
+            List.of("opencode.json", "opencode.jsonc"),
+            null,
+            List.of("--standalone")
+    );
 
-    public static final HarnessProfile GOOSE =
-            new HarnessProfile("goose", List.of(Path.of("goose")),
-                    "NBMP_CTR_GOOSE", List.of(), "GOOSE_PATH_ROOT");
+    public static final HarnessProfile GOOSE = new HarnessProfile(
+            "goose",
+            List.of(Path.of("goose")),
+            "NBMP_CTR_GOOSE",
+            List.of(),
+            "GOOSE_PATH_ROOT",
+            List.of()
+    );
 
     /// The profile for a harness binary name. Unknown names get the
     /// generic classic layout: state under {@code <base>/<name>}, no
@@ -60,7 +73,7 @@ public record HarnessProfile(
         return switch (binaryName) {
             case "opencode" -> OPENCODE;
             case "goose" -> GOOSE;
-            default -> new HarnessProfile(binaryName, List.of(Path.of(binaryName)), null, List.of(), null);
+            default -> new HarnessProfile(binaryName, List.of(Path.of(binaryName)), null, List.of(), null, List.of());
         };
     }
 

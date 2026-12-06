@@ -367,8 +367,7 @@ public class AcpGate {
     /// instead of {@code -i} (the wrapper execs podman on the host
     /// terminal, so its size and resizes reach the in-container
     /// harness), the {@code nbmp-tui-} name prefix (a TUI can run next
-    /// to a gate for the same workspace), and the bare harness argv
-    /// (the TUI, not an ACP server, is the in-container process).
+    /// to a gate for the same workspace), and the bare harness argv.
     ///
     /// The {@code --exec-root} grants follow the mounted roots
     /// ({@link #execRootMounts}); the state and project-config mounts
@@ -424,9 +423,10 @@ public class AcpGate {
         }
         command.add("--");
         command.add(agentName);
-        // The ACP form runs the agent's ACP server; the TUI form runs
-        // the bare agent (its TUI owns the terminal).
-        if (!interactive) {
+        // TUI migh tneed extra flags (e.g opencode runs in --standalone mode)
+        if (interactive) {
+            command.addAll(profile.tuiFlags());
+        } else {
             command.add("acp");
         }
         return command;

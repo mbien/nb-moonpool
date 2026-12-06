@@ -44,11 +44,14 @@ class HarnessProfileTest {
         assertEquals("NBMP_CTR_GOOSE", HarnessProfile.GOOSE.binaryEnv());
         assertTrue(HarnessProfile.GOOSE.projectConfig().isEmpty());
         assertEquals("GOOSE_PATH_ROOT", HarnessProfile.GOOSE.stateRootEnv());
+        assertEquals(List.of("--standalone"), HarnessProfile.OPENCODE.tuiFlags());
+        assertTrue(HarnessProfile.GOOSE.tuiFlags().isEmpty());
         HarnessProfile generic = HarnessProfile.of("custom-agent");
         assertEquals(List.of(Path.of("custom-agent")), generic.stateSubpaths());
         assertNull(generic.binaryEnv());
         assertTrue(generic.projectConfig().isEmpty());
         assertNull(generic.stateRootEnv());
+        assertTrue(generic.tuiFlags().isEmpty());
     }
 
     /// The classic layout: each base var (or its $HOME fallback) plus
