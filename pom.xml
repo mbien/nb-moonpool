@@ -32,7 +32,7 @@
         <!-- Agent image base and package list: passed to podman build as
              build-args via container/build-image.sh, overriding the
              Containerfile's package floor (apt family only). -->
-        <nbmp.image.base>docker.io/library/debian:trixie-slim</nbmp.image.base>
+        <nbmp.image.base>docker.io/library/debian:stable-slim</nbmp.image.base>
         <nbmp.image.packages>ca-certificates curl git jq procps ripgrep unzip zip</nbmp.image.packages>
 
         <!-- Lathe is disabled at the config level: .mvn/maven.config
@@ -51,7 +51,7 @@
             <extension>
                 <groupId>io.github.ag-libs</groupId>
                 <artifactId>lathe-maven-extension</artifactId>
-                <version>0.2.2</version>
+                <version>0.4.2</version>
             </extension>
         </extensions>
 
@@ -71,7 +71,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.6.0</version>
+                <version>3.7.0</version>
                 <configuration>
                     <argLine>--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.json</argLine>
                 </configuration>
@@ -83,7 +83,7 @@
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
-            <version>5.14.4</version>
+            <version>6.1.3</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -116,7 +116,7 @@
                     <plugin>
                         <groupId>org.codehaus.mojo</groupId>
                         <artifactId>exec-maven-plugin</artifactId>
-                        <version>3.6.4</version>
+                        <version>3.8.0</version>
                         <executions>
                             <execution>
                                 <id>build-image</id>
