@@ -80,7 +80,7 @@ cp "$ROOT/container/probe.sh" "$CTX/"
 # Image customization: the Maven properties nbmp.image.base /
 # nbmp.image.packages arrive as NBMP_IMAGE_BASE / NBMP_PACKAGES
 # (or set them directly) and override the Containerfile's ARG defaults.
-PODMAN_ARGS=(-q -t "$IMAGE")
+PODMAN_ARGS=(-t "$IMAGE")
 if [ -n "${NBMP_IMAGE_BASE:-}" ]; then
     PODMAN_ARGS+=(--build-arg "NBMP_IMAGE_BASE=$NBMP_IMAGE_BASE")
 fi
