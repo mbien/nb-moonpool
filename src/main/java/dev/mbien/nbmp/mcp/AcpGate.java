@@ -398,6 +398,11 @@ public class AcpGate {
         command.add("--init");
         command.add("--read-only");
         command.add("--tz=local"); // use host's timezone
+        // --log-driver=none: the launcher consumes the container's
+        // stdio directly (the TUI's PTY, the gate's ACP pipe); left at
+        // the host default, the log driver would only mirror that
+        // stream into the host's journal.
+        command.add("--log-driver=none");
         // -i: keep the container's stdin open and piped through. Without it
         // the in-container agent sees EOF on stdin at start and a stdio
         // agent (opencode acp) exits silently before answering initialize.
