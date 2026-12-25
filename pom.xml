@@ -33,7 +33,16 @@
              build-args via container/build-image.sh, overriding the
              Containerfile's package floor (apt family only). -->
         <nbmp.image.base>docker.io/library/debian:stable-slim</nbmp.image.base>
-        <nbmp.image.packages>ca-certificates curl git jq procps ripgrep unzip zip</nbmp.image.packages>
+        <nbmp.image.packages>
+            ca-certificates
+            curl
+            git
+            jq
+            procps
+            ripgrep
+            unzip
+            zip
+        </nbmp.image.packages>
 
         <!-- Lathe is disabled at the config level: .mvn/maven.config
              passes -Dlathe.disabled=true, which is absolute — the

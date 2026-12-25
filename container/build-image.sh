@@ -85,6 +85,10 @@ if [ -n "${NBMP_IMAGE_BASE:-}" ]; then
     PODMAN_ARGS+=(--build-arg "NBMP_IMAGE_BASE=$NBMP_IMAGE_BASE")
 fi
 if [ -n "${NBMP_PACKAGES:-}" ]; then
+    # Accept a vertical list (one package per line, as the pom default
+    # defines) or a flat space-separated string (a -D override):
+    # collapse it to a single arg for the build.
+    NBMP_PACKAGES=$(echo "$NBMP_PACKAGES" | tr '\n' ' ' | tr -s ' ')
     PODMAN_ARGS+=(--build-arg "NBMP_PACKAGES=$NBMP_PACKAGES")
 fi
 podman build "${PODMAN_ARGS[@]}" "$CTX"
