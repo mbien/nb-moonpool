@@ -51,7 +51,10 @@ import java.util.List;
 /// so the harness can run build tools that live outside the
 /// workspace; the toolchain environment is derived from the roots
 /// ({@link #toolchainEnv}) and the mvnd daemon storage pinned in
-/// the managed state dir ({@link #pinMvndStorage}).
+/// the managed state dir ({@link #pinMvndStorage}). Each additional
+/// {@code --workspace <dir>} (beyond the first) is granted full fs
+/// rights in the domain, so the harness works in it like in the
+/// workspace.
 public class SandboxLauncher {
 
     private static final System.Logger LOG = System.getLogger(SandboxLauncher.class.getName());
@@ -334,19 +337,21 @@ public class SandboxLauncher {
         }
     }
 
-    /// The CLI: {@code --workspace <dir>} (default: the current
+    /// The CLI: {@code --workspace <dir>} (repeatable; the first is the
+    /// workspace - the domain root and the harness's working dir - the
+    /// rest are additional writable workspaces; default: the current
     /// directory), repeatable {@code --config-root <dir>} and
     /// {@code --exec-root <dir>} grants, and the harness argv after
     /// {@code --} (default: {@code opencode}).
     private static void run(String[] args) throws Exception {
-        Path workspace = Path.of(".");
+        List<Path> workspaces = new ArrayList<>();
         List<Path> configRoots = new ArrayList<>();
         List<Path> execRoots = new ArrayList<>();
         List<String> harness = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--workspace" -> {
-                    workspace = Path.of(value(args, i)).toAbsolutePath();
+                    workspaces.add(Path.of(value(args, i)).toAbsolutePath());
                     i++;
                 }
                 case "--config-root" -> {
@@ -369,8 +374,18 @@ public class SandboxLauncher {
         if (harness.isEmpty()) {
             harness = DEFAULT_HARNESS;
         }
+        if (workspaces.isEmpty()) {
+            workspaces.add(Path.of(".").toAbsolutePath());
+        }
+        Path workspace = workspaces.getFirst();
         if (!Files.isDirectory(workspace)) {
             throw new IllegalArgumentException("workspace is not a directory: " + workspace);
+        }
+        for (int i = 1; i < workspaces.size(); i++) {
+            Path extra = workspaces.get(i);
+            if (!Files.isDirectory(extra)) {
+                throw new IllegalArgumentException("workspace is not a directory: " + extra);
+            }
         }
         for (Path root : configRoots) {
             if (!Files.isDirectory(root)) {
@@ -390,9 +405,8 @@ public class SandboxLauncher {
             }
         }
         Path gitConfigCopy = prepareGitConfig();
-        LandlockGuard.apply(workspace, LandlockGuard.launcherRoots(harness, configRoots, execRoots));
-        System.exit(new SandboxLauncher().launch(workspace, harness, gitConfigCopy,
-                execRoots));
+        LandlockGuard.apply(workspace, LandlockGuard.launcherRoots(harness, configRoots, execRoots, workspaces.subList(1, workspaces.size())));
+        System.exit(new SandboxLauncher().launch(workspace, harness, gitConfigCopy, execRoots));
     }
 
     private static String value(String[] args, int i) {

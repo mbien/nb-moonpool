@@ -159,7 +159,7 @@ class LandlockGuardTest {
     @Test
     void launcherRootsGrantConfigRootsReadOnly() {
         List<LandlockGuard.Root> roots =
-                LandlockGuard.launcherRoots(List.of("java"), List.of(Path.of("/config")));
+                LandlockGuard.launcherRoots(List.of("java"), List.of(Path.of("/config")), List.of(), List.of());
 
         assertEquals(LandlockGuard.READ_ONLY, roots.stream()
                 .filter(r -> r.path().equals(Path.of("/config")))
@@ -171,10 +171,24 @@ class LandlockGuardTest {
     @Test
     void launcherRootsGrantExecRootsReadExec() {
         List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(
-                List.of("java"), List.of(), List.of(Path.of("/toolchain")));
+                List.of("java"), List.of(), List.of(Path.of("/toolchain")), List.of());
 
         assertEquals(LandlockGuard.EXEC_READ, roots.stream()
                 .filter(r -> r.path().equals(Path.of("/toolchain")))
+                .findFirst()
+                .orElseThrow()
+                .access());
+    }
+
+    /// An additional workspace (beyond the primary the domain is
+    /// rooted at) gets full fs rights too.
+    @Test
+    void launcherRootsGrantAdditionalWorkspacesFullFs() {
+        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(
+                List.of("java"), List.of(), List.of(), List.of(workspace));
+
+        assertEquals(LandlockGuard.FULL_FS, roots.stream()
+                .filter(r -> r.path().equals(workspace))
                 .findFirst()
                 .orElseThrow()
                 .access());
@@ -184,7 +198,7 @@ class LandlockGuardTest {
     void launcherRootsGrantProcReadOnly() {
         assumeTrue(Files.isDirectory(Path.of("/proc")), "no /proc");
 
-        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("java"), List.of());
+        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("java"), List.of(), List.of(), List.of());
 
         assertEquals(LandlockGuard.READ_ONLY, roots.stream()
                 .filter(r -> r.path().equals(Path.of("/proc")))
@@ -201,7 +215,7 @@ class LandlockGuardTest {
         }
         Path binDir = resolved.getParent();
 
-        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("java"), List.of());
+        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("java"), List.of(), List.of(), List.of());
 
         assertEquals(LandlockGuard.EXEC_READ, roots.stream()
                 .filter(r -> r.path().equals(binDir))
@@ -243,7 +257,7 @@ class LandlockGuardTest {
 
     @Test
     void launcherRootsGrantTheAgentStateDirsWhenPresent() {
-        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("opencode"), List.of());
+        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(List.of("opencode"), List.of(), List.of(), List.of());
 
         for (Path dir : LandlockGuard.agentStateDirs("opencode")) {
             if (Files.isDirectory(dir)) {

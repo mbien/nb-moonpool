@@ -248,7 +248,7 @@ class AcpGateTest {
     @Test
     void containerCommandTuiFormWithoutTuiFlags() {
         List<String> command = AcpGate.containerCommand(
-                "podman", "img", Path.of("/ws"), Path.of("/usr/local/bin/goose"),
+                "podman", "img", List.of(Path.of("/ws")), Path.of("/usr/local/bin/goose"),
                 List.of(), true);
 
         int sep = command.lastIndexOf("--");
@@ -260,8 +260,7 @@ class AcpGateTest {
     @Test
     void containerCommandInteractiveForm() {
         List<String> command = AcpGate.containerCommand(
-                "podman", "img", Path.of("/ws"), Path.of("/usr/bin/opencode"),
-                List.of(), true);
+                "podman", "img", List.of(Path.of("/ws")), Path.of("/usr/bin/opencode"), List.of(), true);
 
         assertTrue(command.contains("-it"), "the TUI form allocates a TTY");
         assertFalse(command.contains("-i"),
@@ -333,6 +332,88 @@ class AcpGateTest {
                 "a root under the workspace must not be mounted again");
         assertFalse(command.contains(sub.toString()),
                 "a root under the workspace must not be granted separately");
+    }
+
+    /// An additional workspace (a further --workspace) is bind-mounted
+    /// read-write at its host path — writable in the domain like the
+    /// primary — and forwarded to the launcher as a further
+    /// {@code --workspace} (whose domain grant makes it full fs).
+    @Test
+    void containerCommandMountsAdditionalWorkspacesReadWrite(@TempDir Path workspace, @TempDir Path extra) {
+        List<String> command = AcpGate.containerCommand(
+                "podman", "img", List.of(workspace, extra), Path.of("/usr/bin/opencode"), List.of(), false);
+
+        int mount = command.indexOf(extra + ":" + extra);
+        assertTrue(mount > 0, "the additional workspace is mounted at its host path");
+        assertEquals("-v", command.get(mount - 1), "the mount is a -v argument");
+        assertFalse(command.contains(extra + ":" + extra + ":ro"), "the additional workspace stays writable");
+        List<String> grants = new ArrayList<>();
+        for (int i = 0; i < command.size(); i++) {
+            if ("--workspace".equals(command.get(i))) {
+                grants.add(command.get(i + 1));
+            }
+        }
+        assertEquals(List.of(workspace.toString(), extra.toString()), grants,
+                "the launcher gets the primary and the additional workspace");
+    }
+
+    /// An additional workspace at or below an already-mounted workspace
+    /// adds neither a mount nor a launcher grant: the earlier read-write
+    /// mount (and its full-fs domain root) already covers it.
+    @Test
+    void containerCommandSkipsAdditionalWorkspacesCoveredByAnEarlierOne(@TempDir Path workspace)
+            throws IOException {
+        Path sub = workspace.resolve("sub");
+        Files.createDirectories(sub);
+
+        List<String> command = AcpGate.containerCommand(
+                "podman", "img", List.of(workspace, workspace, sub), Path.of("/usr/bin/opencode"), List.of(), false);
+
+        assertEquals(1, command.stream().filter(a -> a.equals(workspace + ":" + workspace)).count(), "the primary is mounted once");
+        assertFalse(command.contains(sub + ":" + sub), "an extra under the primary adds no mount");
+        assertEquals(1, command.stream().filter("--workspace"::equals).count(), "a covered extra gets no launcher grant");
+    }
+
+    /// The additional workspaces get the same ro pins as the primary —
+    /// the git exec surfaces and the project config — so a planted exec
+    /// vector or a rewritten sandbox config cannot persist in them
+    /// either.
+    @Test
+    void containerCommandPinsTheAdditionalWorkspaces(@TempDir Path workspace, @TempDir Path extra) throws IOException {
+        Path hooks = extra.resolve(".git", "hooks");
+        Files.createDirectories(hooks);
+        Path config = extra.resolve("opencode.json");
+        Files.createFile(config);
+
+        List<String> command = AcpGate.containerCommand(
+                "podman", "img", List.of(workspace, extra), Path.of("/usr/bin/opencode"),
+                List.of(), false);
+
+        int hooksPin = command.indexOf(hooks + ":" + hooks + ":ro");
+        assertTrue(hooksPin > 0, "the extra's .git/hooks is pinned read-only");
+        assertEquals("-v", command.get(hooksPin - 1));
+        int configPin = command.indexOf(config + ":" + config + ":ro");
+        assertTrue(configPin > 0, "the extra's project config is pinned read-only");
+        assertEquals("-v", command.get(configPin - 1));
+    }
+
+    /// A --exec-root that lies below an additional workspace adds
+    /// nothing: the extra's read-write mount covers it, and an extra
+    /// read-only mount would only shrink its permissions.
+    @Test
+    void containerCommandSkipsExecRootsUnderAnAdditionalWorkspace(@TempDir Path workspace,
+            @TempDir Path extra) throws IOException {
+        Path sub = extra.resolve("tools");
+        Files.createDirectories(sub);
+
+        List<String> command = AcpGate.containerCommand(
+                "podman", "img", List.of(workspace, extra), Path.of("/usr/bin/opencode"),
+                List.of(extra, sub), false);
+
+        assertFalse(command.contains(sub + ":" + sub + ":ro"),
+                "a root under an additional workspace must not be mounted again");
+        assertFalse(command.contains(sub.toString()),
+                "a root under an additional workspace must not be granted");
     }
 
     /// The container name is nbmp- + the workspace path with every run
@@ -464,7 +545,7 @@ class AcpGateTest {
         Files.createFile(jsonc);
         List<String> command = new ArrayList<>();
 
-        AcpGate.agentConfigMounts(command, workspace, HarnessProfile.OPENCODE);
+        AcpGate.agentConfigMounts(command, List.of(workspace), HarnessProfile.OPENCODE);
 
         assertEquals(List.of("-v", json + ":" + json + ":ro",
                 "-v", jsonc + ":" + jsonc + ":ro"), command);
@@ -480,7 +561,7 @@ class AcpGateTest {
         Files.createFile(json);
         List<String> command = new ArrayList<>();
 
-        AcpGate.agentConfigMounts(command, workspace, HarnessProfile.GOOSE);
+        AcpGate.agentConfigMounts(command, List.of(workspace), HarnessProfile.GOOSE);
 
         assertTrue(command.isEmpty(), "goose has no project config to pin");
     }
@@ -491,7 +572,7 @@ class AcpGateTest {
     void agentConfigMountsSkipMissingFiles(@TempDir Path workspace) {
         List<String> command = new ArrayList<>();
 
-        AcpGate.agentConfigMounts(command, workspace, HarnessProfile.OPENCODE);
+        AcpGate.agentConfigMounts(command, List.of(workspace), HarnessProfile.OPENCODE);
 
         assertTrue(command.isEmpty(), "no config file adds no mount");
     }
@@ -551,7 +632,19 @@ class AcpGateTest {
     /// flag at all.
     @Test
     void resolveWorkspaceDefaultsToTheCurrentDirectory() {
-        assertEquals(Path.of(".").toAbsolutePath(), AcpGate.resolveWorkspace(null));
+        assertEquals(Path.of(".").toAbsolutePath().normalize(),
+                AcpGate.resolveWorkspace(null));
+    }
+
+    /// A relative --workspace (the user typed {@code .}) resolves
+    /// against the current directory and is normalized, so the
+    /// {@code .} component never leaks into the mounts, the launcher's
+    /// argv, or the cross-workspace path checks.
+    @Test
+    void resolveWorkspaceNormalizesRelativeDots() {
+        assertEquals(Path.of(".").toAbsolutePath().normalize(),
+                AcpGate.resolveWorkspace("."));
+        assertFalse(AcpGate.resolveWorkspace("./").toString().endsWith("/."));
     }
 
     /// A given --workspace value wins over the current directory (and is
@@ -561,9 +654,39 @@ class AcpGateTest {
         assertEquals(Path.of("/ws"), AcpGate.resolveWorkspace("/ws"));
     }
 
+    /// --workspace is repeatable: the first is the primary, the rest
+    /// are additional workspaces.
+    @Test
+    void optionsParsesRepeatableWorkspaces(@TempDir Path first, @TempDir Path extra) {
+        AcpGate.Options options = AcpGate.options(new String[]{
+                "--workspace", first.toString(), "--workspace", extra.toString()});
+
+        assertEquals(List.of(first.toAbsolutePath(), extra.toAbsolutePath()), options.workspaces());
+        assertEquals(first.toAbsolutePath(), options.workspace());
+    }
+
+    /// Without --workspace the options carry the current directory as
+    /// the (only) workspace.
+    @Test
+    void optionsDefaultToTheCurrentDirectoryWorkspace() {
+        AcpGate.Options options = AcpGate.options(new String[]{});
+        assertEquals(List.of(Path.of(".").toAbsolutePath().normalize()),
+                options.workspaces());
+    }
+
+    /// A relative --workspace value (the user typed {@code .}) is made
+    /// absolute against the current directory and normalized.
+    @Test
+    void optionsNormalizeRelativeWorkspaceValues() {
+        AcpGate.Options options = AcpGate.options(new String[]{"--workspace", "."});
+
+        assertEquals(List.of(Path.of(".").toAbsolutePath().normalize()),
+                options.workspaces());
+    }
+
     private static String awaitNext(List<String> sink, String what) {
         awaitUntil(() -> !sink.isEmpty(), "a line for " + what);
-        String line = sink.remove(0);
+        String line = sink.removeFirst();
         if (!line.contains(what)) {
             fail("expected a line containing " + what + " but got: " + line);
         }

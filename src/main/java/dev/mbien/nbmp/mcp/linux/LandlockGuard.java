@@ -137,15 +137,7 @@ public final class LandlockGuard {
     /// opencode in particular opens its log file in the data dir as one
     /// of its first acts — without the grant it dies with EACCES before
     /// answering {@code initialize}.
-    public static List<Root> launcherRoots(List<String> harness, List<Path> configRoots) {
-        return launcherRoots(harness, configRoots, List.of());
-    }
-
-    /// Same roots, plus the host toolchain roots the harness may need to
-    /// execute outside the workspace (a user's dev tree with the build
-    /// JDK and build tools) granted read/exec.
-    public static List<Root> launcherRoots(List<String> harness, List<Path> configRoots,
-            List<Path> execRoots) {
+    public static List<Root> launcherRoots(List<String> harness, List<Path> configRoots, List<Path> execRoots, List<Path> workspaces) {
         List<Root> roots = new ArrayList<>();
         for (Path root : configRoots) {
             roots.add(new Root(root, READ_ONLY));
@@ -169,6 +161,9 @@ public final class LandlockGuard {
             if (Files.isDirectory(dir)) {
                 roots.add(new Root(dir, FULL_FS));
             }
+        }
+        for (Path workspace : workspaces) {
+            roots.add(new Root(workspace, FULL_FS));
         }
         return roots;
     }

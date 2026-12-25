@@ -27,7 +27,10 @@
 #                            intercepted
 #
 # Options (both forms):
-#   --workspace <dir>    the workspace (default: the current directory)
+#   --workspace <dir>    the workspace, repeatable: the first is the
+#                        workspace (identity, working dir, state root),
+#                        the rest are additional writable workspaces
+#                        (default: the current directory)
 #   --agent <binary>     the agent binary (opencode or goose; default:
 #                        opencode; an absolute path, NBMP_CTR_OPENCODE
 #                        / NBMP_CTR_GOOSE, or PATH)

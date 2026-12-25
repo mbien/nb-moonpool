@@ -35,7 +35,7 @@ public class TuiCommand {
         Log.init();
         AcpGate.Options options = AcpGate.options(args);
         List<String> command = AcpGate.containerCommand(
-                options.runtime(), options.image(), options.workspace(),
+                options.runtime(), options.image(), options.workspaces(),
                 options.agent(), options.execRoots(), true);
         for (String arg : command) {
             System.out.print(arg);

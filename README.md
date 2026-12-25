@@ -67,7 +67,7 @@ Options (both forms):
 
 | Option | Default | Effect |
 |--------|---------|--------|
-| `--workspace <dir>` | the current directory | the workspace |
+| `--workspace <dir>` | the current directory | the workspace. Repeatable: the first is the workspace (container name, working dir, state root), the rest are additional writable workspaces |
 | `--agent <binary>` | opencode | the agent binary (opencode or goose) |
 | `--image <name>` | localhost/nbmp-agent | the agent image |
 | `--runtime <command>` | podman | the container runtime |
