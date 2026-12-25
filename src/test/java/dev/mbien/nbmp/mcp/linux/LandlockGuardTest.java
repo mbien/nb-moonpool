@@ -194,6 +194,38 @@ class LandlockGuardTest {
     }
 
     @Test
+    void standardRootsGrantTheWorkspaceParentListOnly() throws IOException {
+        Path ws = Files.createDirectory(workspace.resolve("ws"));
+        List<LandlockGuard.Root> roots = LandlockGuard.standardRoots(ws);
+
+        assertEquals(LandlockGuard.LIST_ONLY, roots.stream()
+                .filter(r -> r.path().equals(ws.getParent()))
+                .findFirst()
+                .orElseThrow()
+                .rights());
+    }
+
+    @Test
+    void launcherRootsGrantExecRootAndWorkspaceParentsListOnly() throws IOException {
+        Path execRoot = Files.createDirectories(workspace.resolve("a/toolchain"));
+        Path extraWorkspace = Files.createDirectories(workspace.resolve("b/extra"));
+
+        List<LandlockGuard.Root> roots = LandlockGuard.launcherRoots(
+                List.of("java"), List.of(), List.of(execRoot), List.of(extraWorkspace));
+
+        assertEquals(LandlockGuard.LIST_ONLY, roots.stream()
+                .filter(r -> r.path().equals(execRoot.getParent()))
+                .findFirst()
+                .orElseThrow()
+                .rights());
+        assertEquals(LandlockGuard.LIST_ONLY, roots.stream()
+                .filter(r -> r.path().equals(extraWorkspace.getParent()))
+                .findFirst()
+                .orElseThrow()
+                .rights());
+    }
+
+    @Test
     void launcherRootsGrantProcReadOnly() {
         assumeTrue(Files.isDirectory(Path.of("/proc")), "no /proc");
 

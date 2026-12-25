@@ -65,6 +65,10 @@ public final class LandlockGuard {
     static final Set<FsRight> EXEC_READ = Set.of(FsRight.EXECUTE, FsRight.READ_FILE, FsRight.READ_DIR);
     static final Set<FsRight> DEV_RW = Set.of(FsRight.READ_FILE, FsRight.WRITE_FILE, FsRight.READ_DIR);
     static final Set<FsRight> READ_ONLY = Set.of(FsRight.READ_FILE, FsRight.READ_DIR);
+    /// Directory listing only: the parents of workspaces and exec roots get
+    /// this so the agent can enumerate siblings (e.g. installed JDKs) instead
+    /// of probing paths one by one.
+    static final Set<FsRight> LIST_ONLY = Set.of(FsRight.READ_DIR);
 
     private static final int PR_SET_NO_NEW_PRIVS = 38;
     private static final long PR_SET_NO_NEW_PRIVS_ENABLE = 1; // the kernel requires exactly 1
@@ -99,34 +103,45 @@ public final class LandlockGuard {
     /// of its first acts — without the grant it dies with EACCES before
     /// answering {@code initialize}.
     public static List<Root> launcherRoots(List<String> harness, List<Path> configRoots, List<Path> execRoots, List<Path> workspaces) {
-        List<Root> roots = new ArrayList<>();
+        Map<Path, EnumSet<FsRight>> byPath = new LinkedHashMap<>();
         for (Path root : configRoots) {
-            roots.add(new Root(root, READ_ONLY));
+            addRoot(byPath, root, READ_ONLY);
         }
         for (Path root : execRoots) {
-            roots.add(new Root(root, EXEC_READ));
+            addRoot(byPath, root, EXEC_READ);
+            addParentList(byPath, root);
         }
         if (Files.isDirectory(Path.of("/proc"))) {
-            roots.add(new Root(Path.of("/proc"), READ_ONLY));
+            addRoot(byPath, Path.of("/proc"), READ_ONLY);
         }
-        Path resolved = resolveOnPath(harness.getFirst());
+        String harnessBinary = harness.getFirst();
+        Path resolved = resolveOnPath(harnessBinary);
         if (resolved != null && resolved.getParent() != null) {
             Path binDir = resolved.getParent();
-            roots.add(new Root(binDir, EXEC_READ));
-            Path install = installRoot(binDir);
-            if (install != null) {
-                roots.add(new Root(install, EXEC_READ));
-            }
+            addRoot(byPath, binDir, EXEC_READ);
+            addRoot(byPath, installRoot(binDir), EXEC_READ);
         }
-        for (Path dir : agentStateDirs(harness.getFirst())) {
+        for (Path dir : agentStateDirs(harnessBinary)) {
             if (Files.isDirectory(dir)) {
-                roots.add(new Root(dir, FULL_FS));
+                addRoot(byPath, dir, FULL_FS);
             }
         }
         for (Path workspace : workspaces) {
-            roots.add(new Root(workspace, FULL_FS));
+            addRoot(byPath, workspace, FULL_FS);
+            addParentList(byPath, workspace);
         }
-        return roots;
+        return rootsOf(byPath);
+    }
+
+    /// Grants READ_DIR on an existing parent so the agent can enumerate
+    /// siblings of the root (e.g. installed JDKs next to an exec root)
+    /// instead of probing them one by one. Names only; file contents and
+    /// writes stay denied.
+    private static void addParentList(Map<Path, EnumSet<FsRight>> byPath, Path root) {
+        Path parent = root.getParent();
+        if (parent != null && Files.isDirectory(parent)) {
+            addRoot(byPath, parent, LIST_ONLY);
+        }
     }
 
     /// The agent's own state dirs: the harness profile's XDG
@@ -288,6 +303,7 @@ public final class LandlockGuard {
     static List<Root> standardRoots(Path workspace) {
         Map<Path, EnumSet<FsRight>> byPath = new LinkedHashMap<>();
         addRoot(byPath, workspace, FULL_FS);
+        addParentList(byPath, workspace);
         for (String name : List.of("git", "mvn", "java", "sh")) {
             Path resolved = resolveOnPath(name);
             if (resolved == null || resolved.getParent() == null) {
