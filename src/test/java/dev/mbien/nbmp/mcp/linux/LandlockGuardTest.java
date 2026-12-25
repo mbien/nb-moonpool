@@ -21,7 +21,6 @@ package dev.mbien.nbmp.mcp.linux;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,7 +51,8 @@ class LandlockGuardTest {
             MemorySegment seg = LandlockGuard.rulesetAttr(LandlockGuard.FULL_FS, arena);
 
             assertEquals(32, seg.byteSize());
-            assertEquals(LandlockGuard.FULL_FS, seg.get(JAVA_LONG, 0));
+            assertEquals(0xFFFFL, seg.get(JAVA_LONG, 0));
+            assertEquals(LandlockGuard.FsRight.mask(LandlockGuard.FULL_FS), seg.get(JAVA_LONG, 0));
             assertEquals(0L, seg.get(JAVA_LONG, 8));
             assertEquals(0L, seg.get(JAVA_LONG, 16));
             assertEquals(0L, seg.get(JAVA_LONG, 24));
@@ -91,13 +91,13 @@ class LandlockGuardTest {
     void syscallNumbersMatchTheUapi() {
         // Landlock is 444..446 on both x86_64 and aarch64; open/close are
         // 2/3 everywhere; only prctl differs (157 x86_64 / 167 aarch64).
-        assertEquals(444L, LandlockGuard.sysNumber(LandlockGuard.Op.CREATE_RULESET));
-        assertEquals(445L, LandlockGuard.sysNumber(LandlockGuard.Op.ADD_RULE));
-        assertEquals(446L, LandlockGuard.sysNumber(LandlockGuard.Op.RESTRICT_SELF));
-        assertEquals(2L, LandlockGuard.sysNumber(LandlockGuard.Op.OPEN));
-        assertEquals(3L, LandlockGuard.sysNumber(LandlockGuard.Op.CLOSE));
+        assertEquals(444L, LandlockGuard.Op.CREATE_RULESET.number());
+        assertEquals(445L, LandlockGuard.Op.ADD_RULE.number());
+        assertEquals(446L, LandlockGuard.Op.RESTRICT_SELF.number());
+        assertEquals(2L, LandlockGuard.Op.OPEN.number());
+        assertEquals(3L, LandlockGuard.Op.CLOSE.number());
         long prctl = "aarch64".equals(System.getProperty("os.arch")) ? 167L : 157L;
-        assertEquals(prctl, LandlockGuard.sysNumber(LandlockGuard.Op.PRCTL));
+        assertEquals(prctl, LandlockGuard.Op.PRCTL.number());
     }
 
     @Test
@@ -128,12 +128,11 @@ class LandlockGuardTest {
     void standardRootsGrantTheWorkspaceEverythingAndStayUnique() {
         List<LandlockGuard.Root> roots = LandlockGuard.standardRoots(workspace);
 
-        long access = roots.stream()
+        assertEquals(LandlockGuard.FULL_FS, roots.stream()
                 .filter(r -> r.path().equals(workspace))
                 .findFirst()
                 .orElseThrow()
-                .access();
-        assertEquals(LandlockGuard.FULL_FS, access);
+                .rights());
         assertEquals(roots.size(), roots.stream().map(LandlockGuard.Root::path).distinct().count());
     }
 
@@ -148,12 +147,12 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(workspace))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
         assertEquals(LandlockGuard.READ_ONLY, merged.stream()
                 .filter(r -> r.path().equals(extra))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     @Test
@@ -165,7 +164,7 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(Path.of("/config")))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     @Test
@@ -177,7 +176,7 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(Path.of("/toolchain")))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     /// An additional workspace (beyond the primary the domain is
@@ -191,7 +190,7 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(workspace))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     @Test
@@ -204,7 +203,7 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(Path.of("/proc")))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     @Test
@@ -221,7 +220,7 @@ class LandlockGuardTest {
                 .filter(r -> r.path().equals(binDir))
                 .findFirst()
                 .orElseThrow()
-                .access());
+                .rights());
     }
 
     @Test
@@ -265,7 +264,7 @@ class LandlockGuardTest {
                         .filter(r -> r.path().equals(dir))
                         .findFirst()
                         .orElseThrow()
-                        .access());
+                        .rights());
             }
         }
     }

@@ -32,9 +32,11 @@ import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /// Kernel-enforced fs boundary (Landlock), pure Java over the
@@ -53,31 +55,16 @@ public final class LandlockGuard {
 
     private static final System.Logger LOG = System.getLogger(LandlockGuard.class.getName());
 
-    /// Outcome of a guard attempt.
-    public enum Outcome {
-        /// Landlock domain installed; fs access outside it is kernel-denied.
-        APPLIED,
-        /// Kernel without Landlock; the process continues domain-less
-        /// (loud note).
-        DEGRADED
-    }
-
-    /// Landlock fs access rights (UAPI bits, stable since ABI 1).
-    ///
-    /// {@code FULL_FS} handles bits 0..15 (EXECUTE .. APPEND), i.e. every
-    /// right is default-deny unless a root grants it; {@code EXEC_READ} is
-    /// what a toolchain root needs so children can start; {@code DEV_RW}
-    /// covers {@code /dev} (git and friends open {@code /dev/null} read-write);
+    /// {@code FULL_FS} handles all 16 rights, i.e. every right is
+    /// default-deny unless a root grants it; {@code EXEC_READ} is what a
+    /// toolchain root needs so children can start; {@code DEV_RW} covers
+    /// {@code /dev} (git and friends open {@code /dev/null} read-write);
     /// {@code READ_ONLY} is what launcher config roots grant (e.g.
     /// {@code ~/.m2}).
-    static final long EXECUTE = 1L << 0;
-    static final long WRITE_FILE = 1L << 1;
-    static final long READ_FILE = 1L << 2;
-    static final long READ_DIR = 1L << 3;
-    static final long FULL_FS = (1L << 16) - 1;
-    static final long EXEC_READ = EXECUTE | READ_FILE | READ_DIR;
-    static final long DEV_RW = READ_FILE | WRITE_FILE | READ_DIR;
-    static final long READ_ONLY = READ_FILE | READ_DIR;
+    static final Set<FsRight> FULL_FS = Set.of(FsRight.values());
+    static final Set<FsRight> EXEC_READ = Set.of(FsRight.EXECUTE, FsRight.READ_FILE, FsRight.READ_DIR);
+    static final Set<FsRight> DEV_RW = Set.of(FsRight.READ_FILE, FsRight.WRITE_FILE, FsRight.READ_DIR);
+    static final Set<FsRight> READ_ONLY = Set.of(FsRight.READ_FILE, FsRight.READ_DIR);
 
     private static final int PR_SET_NO_NEW_PRIVS = 38;
     private static final long PR_SET_NO_NEW_PRIVS_ENABLE = 1; // the kernel requires exactly 1
@@ -88,33 +75,7 @@ public final class LandlockGuard {
     private static final int O_CLOEXEC = 0x80000;
     private static final int ENOSYS = 38;
 
-    /// Syscall numbers addressed through the {@link KernelSyscall} channel.
-    ///
-    /// The landlock trio is 444..446 on both x86_64 and aarch64; only prctl
-    /// differs.
-    enum Op {
-        CREATE_RULESET, ADD_RULE, RESTRICT_SELF, PRCTL, OPEN, CLOSE
-    }
-
-    static long sysNumber(Op op) {
-        return switch (op) {
-            case CREATE_RULESET -> 444;
-            case ADD_RULE -> 445;
-            case RESTRICT_SELF -> 446;
-            case OPEN -> 2;
-            case CLOSE -> 3;
-            case PRCTL -> "aarch64".equals(System.getProperty("os.arch")) ? 167 : 157;
-        };
-    }
-
-    /// Runs a syscall through the channel and fails fast, naming the errno.
-    private static long sysOk(String what, long number, long a1, long a2, long a3, long a4, long a5) {
-        long result = KernelSyscall.invoke(number, a1, a2, a3, a4, a5);
-        if (result < 0) {
-            throw new IllegalStateException(what + " failed: " + KernelSyscall.name(KernelSyscall.errno()));
-        }
-        return result;
-    }
+    private LandlockGuard() {}
 
     /// Installs the domain: the standard roots ({@link #standardRoots})
     /// plus the given extra path-beneath grants (the launcher's read-only
@@ -210,12 +171,12 @@ public final class LandlockGuard {
     /// Standard roots plus the extras; a duplicate path keeps the standard
     /// access.
     static List<Root> mergedRoots(Path workspace, List<Root> extraRoots) {
-        Map<Path, Long> byPath = new LinkedHashMap<>();
+        Map<Path, EnumSet<FsRight>> byPath = new LinkedHashMap<>();
         for (Root root : standardRoots(workspace)) {
-            byPath.put(root.path(), root.access());
+            addRoot(byPath, root.path(), root.rights());
         }
         for (Root root : extraRoots) {
-            byPath.putIfAbsent(root.path(), root.access());
+            byPath.computeIfAbsent(root.path(), k -> EnumSet.copyOf(root.rights()));
         }
         return rootsOf(byPath);
     }
@@ -232,7 +193,7 @@ public final class LandlockGuard {
             }
             try {
                 for (Root root : roots) {
-                    addPathRule(rulesetFd, arena, root.path(), root.access());
+                    addPathRule(rulesetFd, arena, root.path(), root.rights());
                 }
                 noNewPrivs();
                 restrictSelf(rulesetFd);
@@ -250,7 +211,7 @@ public final class LandlockGuard {
     /// @return the ruleset fd
     static long createRuleset(Arena arena) {
         MemorySegment attr = rulesetAttr(FULL_FS, arena);
-        long fd = KernelSyscall.invoke(sysNumber(Op.CREATE_RULESET), attr.address(), RULESET_ATTR_SIZE, 0, 0, 0);
+        long fd = KernelSyscall.invoke(Op.CREATE_RULESET.number(), attr.address(), RULESET_ATTR_SIZE, 0, 0, 0);
         if (fd < 0) {
             int error = KernelSyscall.errno();
             if (error == ENOSYS) {
@@ -261,28 +222,37 @@ public final class LandlockGuard {
         return fd;
     }
 
-    static void addPathRule(long rulesetFd, Arena arena, Path dir, long access) {
-        int dirFd = (int) sysOk("open " + dir, sysNumber(Op.OPEN),
+    static void addPathRule(long rulesetFd, Arena arena, Path dir, Set<FsRight> rights) {
+        int dirFd = (int) sysOk("open " + dir, Op.OPEN.number(),
                 arena.allocateFrom(dir.toString()).address(), O_RDONLY | O_CLOEXEC, 0, 0, 0);
         try {
-            MemorySegment rule = pathRule(access, dirFd, arena);
-            sysOk("landlock_add_rule", sysNumber(Op.ADD_RULE), rulesetFd, RULE_PATH_BENEATH, rule.address(), 0, 0);
+            MemorySegment rule = pathRule(FsRight.mask(rights), dirFd, arena);
+            sysOk("landlock_add_rule", Op.ADD_RULE.number(), rulesetFd, RULE_PATH_BENEATH, rule.address(), 0, 0);
         } finally {
             close(dirFd);
         }
     }
 
     static void noNewPrivs() {
-        sysOk("prctl PR_SET_NO_NEW_PRIVS", sysNumber(Op.PRCTL),
+        sysOk("prctl PR_SET_NO_NEW_PRIVS", Op.PRCTL.number(),
                 PR_SET_NO_NEW_PRIVS, PR_SET_NO_NEW_PRIVS_ENABLE, 0, 0, 0);
     }
 
     static void restrictSelf(long rulesetFd) {
-        sysOk("landlock_restrict_self", sysNumber(Op.RESTRICT_SELF), rulesetFd, 0, 0, 0, 0);
+        sysOk("landlock_restrict_self", Op.RESTRICT_SELF.number(), rulesetFd, 0, 0, 0, 0);
     }
 
     static void close(int fd) {
-        sysOk("close", sysNumber(Op.CLOSE), fd, 0, 0, 0, 0);
+        sysOk("close", Op.CLOSE.number(), fd, 0, 0, 0, 0);
+    }
+
+    /// Runs a syscall through the channel and fails fast, naming the errno.
+    private static long sysOk(String what, long number, long a1, long a2, long a3, long a4, long a5) {
+        long result = KernelSyscall.invoke(number, a1, a2, a3, a4, a5);
+        if (result < 0) {
+            throw new IllegalStateException(what + " failed: " + KernelSyscall.name(KernelSyscall.errno()));
+        }
+        return result;
     }
 
     /// Packed {@code struct landlock_ruleset_attr} (ABI 7: 32 bytes).
@@ -294,9 +264,9 @@ public final class LandlockGuard {
     /// alignment only, and some allocators (observed in a container) return an
     /// address that is not a multiple of 8, which the {@code JAVA_LONG} store at
     /// offset 0 rejects.
-    static MemorySegment rulesetAttr(long handledFs, Arena arena) {
+    static MemorySegment rulesetAttr(Set<FsRight> handledFs, Arena arena) {
         MemorySegment seg = arena.allocate(RULESET_ATTR_SIZE, 8);
-        seg.set(JAVA_LONG, 0, handledFs);
+        seg.set(JAVA_LONG, 0, FsRight.mask(handledFs));
         return seg;
     }
 
@@ -311,16 +281,12 @@ public final class LandlockGuard {
         return seg;
     }
 
-    /// A path-beneath grant: everything beneath the directory gets the access bits.
-    public record Root(Path path, long access) {
-    }
-
     /// The standard domain: the workspace with every fs right, the world
     /// scratch dirs ({@code /tmp}, {@code /var/tmp}) with every right,
     /// plus the read/exec roots the harness's children (git, mvn, their
     /// JVMs, the dynamic loader) need to start.
     static List<Root> standardRoots(Path workspace) {
-        Map<Path, Long> byPath = new LinkedHashMap<>();
+        Map<Path, EnumSet<FsRight>> byPath = new LinkedHashMap<>();
         addRoot(byPath, workspace, FULL_FS);
         for (String name : List.of("git", "mvn", "java", "sh")) {
             Path resolved = resolveOnPath(name);
@@ -361,18 +327,19 @@ public final class LandlockGuard {
     }
 
     /// A root list in insertion order.
-    private static List<Root> rootsOf(Map<Path, Long> byPath) {
+    private static List<Root> rootsOf(Map<Path, EnumSet<FsRight>> byPath) {
         return new ArrayList<>(
                 byPath.entrySet().stream()
                         .map(e -> new Root(e.getKey(), e.getValue()))
                         .toList());
     }
 
-    /// Merges a root into the map, OR-ing the access bits when the path is
+    /// Merges a root into the map, unioning the rights when the path is
     /// already present. A null path is ignored.
-    private static void addRoot(Map<Path, Long> byPath, Path path, long access) {
+    private static void addRoot(Map<Path, EnumSet<FsRight>> byPath, Path path, Set<FsRight> rights) {
         if (path != null) {
-            byPath.merge(path, access, (a, b) -> a | b);
+            byPath.computeIfAbsent(path, p -> EnumSet.noneOf(FsRight.class))
+                  .addAll(rights);
         }
     }
 
@@ -432,6 +399,90 @@ public final class LandlockGuard {
         }
     }
 
+    /// A path-beneath grant: everything beneath the directory gets the
+    /// rights.
+    public record Root(Path path, Set<FsRight> rights) {
+        public Root {
+            rights = Set.copyOf(rights);
+        }
+    }
+
+    /// Outcome of a guard attempt.
+    public enum Outcome {
+        /// Landlock domain installed; fs access outside it is kernel-denied.
+        APPLIED,
+        /// Kernel without Landlock; the process continues domain-less
+        /// (loud note).
+        DEGRADED
+    }
+
+    /// Landlock fs access rights (UAPI bits, stable since ABI 1).
+    ///
+    /// The bit order matches the UAPI: bit 0 is {@code EXECUTE}, bit 15 is
+    /// {@code IOCTL_DEV}. Every right is default-deny unless a root grants
+    /// it.
+    public enum FsRight {
+
+        EXECUTE(0),
+        WRITE_FILE(1),
+        READ_FILE(2),
+        READ_DIR(3),
+        REMOVE_DIR(4),
+        REMOVE_FILE(5),
+        MAKE_CHAR(6),
+        MAKE_DIR(7),
+        MAKE_REG(8),
+        MAKE_SOCK(9),
+        MAKE_FIFO(10),
+        MAKE_BLOCK(11),
+        MAKE_SYM(12),
+        REFER(13),
+        TRUNCATE(14),
+        IOCTL_DEV(15);
+
+        private final long bit;
+
+        FsRight(int bit) {
+            this.bit = 1L << bit;
+        }
+
+        long mask() {
+            return bit;
+        }
+
+        /// The UAPI access mask for a right set.
+        static long mask(Set<FsRight> rights) {
+            long mask = 0;
+            for (FsRight right : rights) {
+                mask |= right.mask();
+            }
+            return mask;
+        }
+    }
+
+    /// Syscall numbers addressed through the {@link KernelSyscall} channel.
+    ///
+    /// The landlock trio is 444..446 on both x86_64 and aarch64; only prctl
+    /// differs.
+    enum Op {
+
+        CREATE_RULESET(444),
+        ADD_RULE(445),
+        RESTRICT_SELF(446),
+        PRCTL("aarch64".equals(System.getProperty("os.arch")) ? 167 : 157),
+        OPEN(2), CLOSE(3);
+
+        private final long number;
+
+        Op(long number) {
+            this.number = number;
+        }
+
+        long number() {
+            return number;
+        }
+    }
+
     /// The kernel has no Landlock (create returned ENOSYS): degrade, do not die.
     static final class NoLandlockException extends RuntimeException {
 
@@ -442,6 +493,4 @@ public final class LandlockGuard {
         }
     }
 
-    private LandlockGuard() {
-    }
 }
